@@ -1,0 +1,1 @@
+{"dependencies":{"express":"^4.19.2","socket.io":"^4.8.1"},"description":"Battle Link Up — a live 4-team word-chain race for Join PulseVR","devDependencies":{"socket.io-client":"^4.8.1"},"engines":{"node":">=18"},"name":"battle-link-up","private":true,"scripts":{"start":"node server.js","test":"node test/simulate.js"},"version":"1.0.0"}

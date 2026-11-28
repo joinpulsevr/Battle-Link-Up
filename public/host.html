@@ -1,0 +1,352 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Host — Battle Link Up</title>
+<link rel="stylesheet" href="style.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@700;800;900&family=Great+Vibes&family=Outfit:wght@400;600;700;800&display=swap" rel="stylesheet">
+<script src="/socket.io/socket.io.js"></script>
+<style>
+  .host-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  @media (max-width: 760px) { .host-grid { grid-template-columns: 1fr; } }
+  .stat { text-align: center; }
+  .stat .num { font-size: 34px; font-weight: 800; color: var(--gold); font-variant-numeric: tabular-nums; }
+  .stat .lbl { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 1px; }
+  .spoiler { background: rgba(212,175,55,.08); border: 1px solid rgba(212,175,55,.5); border-radius: 12px; padding: 12px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1 class="title">Battle<span class="script">Link Up</span></h1>
+  <p class="subtitle">Host Control</p>
+
+  <!-- SETUP -->
+  <div class="card" id="setupSec">
+    <h3>New game</h3>
+    <p class="muted small">3 rounds × 6 chains · 60 seconds per chain · 10 points per word + 10 to finish · Round 2 double, Round 3 triple. Up to 4 teams × 4 players.</p>
+    <label class="field" for="chainSeconds">Seconds per chain</label>
+    <input type="number" id="chainSeconds" value="60" min="15" max="180">
+    <h3 style="margin-top:18px">🔗 Word chains — <span id="chainCount">64</span> in the bank</h3>
+    <p class="muted small">One chain per line, 4 words each. The game shuffles this list and uses 18 chains per game — no repeats. Edit before you create the room, or leave the defaults. You need at least 18 chains.</p>
+    <textarea id="chainList"></textarea>
+    <div class="btn-row" style="margin-top:8px">
+      <button class="btn btn-ghost" id="resetChainsBtn">Reset to defaults</button>
+    </div>
+    <button class="btn btn-primary btn-big" id="createBtn" style="margin-top:10px">Create Room</button>
+  </div>
+
+  <!-- ROOM INFO -->
+  <div class="card hidden" id="roomSec">
+    <div class="center">
+      <div class="kicker">Room code — players join at</div>
+      <div class="code-badge" id="roomCode">----</div>
+    </div>
+    <div class="linkbox"><span id="playerLink"></span><button class="btn btn-ghost" data-copy="playerLink">Copy</button></div>
+    <div class="linkbox"><span id="castLink"></span><button class="btn btn-ghost" data-copy="castLink">Copy</button></div>
+    <button class="btn btn-ghost btn-big" id="restartBtn" style="margin-top:10px">↻ Restart Session</button>
+    <p class="muted small center">Restart anytime — even mid-game. Ends the current game, returns everyone to the lobby with scores reset. Same room code, nobody has to rejoin.</p>
+    <p class="muted small center">Player link goes on phones. Broadcast link goes in OBS → stream it → load the stream in the VRChat video player.</p>
+    <p class="muted small center">🔒 Host note: team suggestions are private. You will never see what teams whisper to each other — only the official guesses that lock in.</p>
+  </div>
+
+  <!-- LOBBY -->
+  <div class="card hidden" id="lobbySec">
+    <h3>Lobby — <span id="lobbyCount">0</span> players in</h3>
+    <div id="lobbyTeams"></div>
+    <button class="btn btn-primary btn-big" id="startBtn" style="margin-top:10px">Start Game</button>
+    <p class="muted small">Players can join only while you're in the lobby. Cap is 16 (4 teams × 4).</p>
+  </div>
+
+  <!-- GAME -->
+  <div class="card hidden" id="gameSec">
+    <div class="row" style="justify-content:space-between">
+      <div><span class="kicker">Round <span id="roundNum">1</span>/3 · Chain <span id="chainNum">1</span> of 6 · ×<span id="multNum">1</span> points</span></div>
+      <div><span class="pill in" id="phasePill">READY</span></div>
+    </div>
+    <div class="dots" id="dots"></div>
+
+    <div class="spoiler" id="spoilerBox">
+      <div class="small muted">THIS CHAIN (host only — don't read it out!)</div>
+      <div class="chain" id="hostChain" style="margin:8px 0 0"></div>
+      <div class="muted small" id="chainStatus"></div>
+    </div>
+
+    <div class="host-grid" style="margin-top:12px">
+      <div class="stat"><div class="num" id="timeLeft">—</div><div class="lbl">Seconds left</div></div>
+      <div class="stat"><div class="num" id="leaderTeam" style="font-size:24px">—</div><div class="lbl">Leading team</div></div>
+    </div>
+
+    <div class="btn-row" style="margin-top:14px">
+      <button class="btn btn-primary btn-big hidden" id="startChainBtn">🔗 Start Chain</button>
+      <button class="btn btn-gold btn-big hidden" id="nextBtn">Next Chain →</button>
+      <button class="btn btn-danger btn-big hidden" id="revealBtn">Reveal Chain</button>
+      <button class="btn btn-ghost btn-big hidden" id="skipBtn">Skip Chain</button>
+      <button class="btn btn-danger btn-big hidden" id="endBtn">End Game</button>
+    </div>
+    <div id="chainResult" class="hidden" style="margin-top:12px"></div>
+  </div>
+
+  <!-- TEAMS / PLAYERS -->
+  <div class="card hidden" id="playersSec">
+    <h3>Teams &amp; players</h3>
+    <div id="teamRosters"></div>
+    <h3 style="margin-top:16px">🏆 Live scores</h3>
+    <ul class="winnings-list standings" id="board"></ul>
+  </div>
+
+  <!-- DONE -->
+  <div class="card hidden" id="doneSec">
+    <h3>🏆 Final results</h3>
+    <ul class="winnings-list standings" id="standings"></ul>
+    <button class="btn btn-ghost btn-big" id="newGameBtn" style="margin-top:12px">Start a New Game</button>
+  </div>
+</div>
+
+<script>
+const socket = io();
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+let state = null, tick = null;
+
+const DEFAULT_CHAINS = [
+  'HIGH SCHOOL LUNCH TIME','SUN FLOWER BED ROOM','FOOT BALL GAME NIGHT','BOOK SHELF LIFE BOAT',
+  'WATER FALL DOWN STAIRS','KEY BOARD WALK WAY','FIRE WORK SHOP TALK','MOON LIGHT HOUSE BOAT',
+  'STAR FISH BOWL CUT','SAND BOX OFFICE PARTY','HOME WORK SHOP TALK','SEA SHORE LINE DANCE',
+  'NOTE BOOK MARK DOWN','GRAND MOTHER BOARD WALK','SPIDER WEB SITE MAP','POP CORN BALL GAME',
+  'ICE BOX OFFICE PARTY','TEA CUP CAKE WALK','BASKET BALL GAME NIGHT','BASE BALL FIELD DAY',
+  'SNOW BALL FIGHT NIGHT','PAN CAKE WALK WAY','CUP CAKE SHOP TALK','DOOR BELL RING TONE',
+  'PLAY GROUND WORK OUT','DAY DREAM BOAT RIDE','NIGHT LIGHT HOUSE BOAT','HAND BAG LADY BUG',
+  'JELLY BEAN BAG LADY','STRAW BERRY FIELD DAY','BLACK BERRY PIE CRUST','BLUE BERRY MUFFIN TOP',
+  'PEANUT BUTTER CUP CAKE','BUTTER CUP CAKE WALK','SWEET HEART BEAT BOX','HEART BEAT BOX OFFICE',
+  'MAIL BOX OFFICE PARTY','MAN POWER HOUSE BOAT','POWER HOUSE BOAT RIDE','LIGHT HOUSE BOAT RIDE',
+  'CAR SEAT BELT WAY','KEY CHAIN LINK UP','GOLD FISH BOWL CUT','CAT FISH BOWL CUT',
+  'CLUB HOUSE PARTY TIME','HOUSE PARTY TIME CAPSULE','TIME LINE DANCE PARTY','LINE DANCE PARTY TIME',
+  'WIND MILL STONE WALL','PAPER BACK PACK RAT','BACK PACK RAT TRAP','RAT TRAP DOOR BELL',
+  'TRAP DOOR BELL PEPPER','BELL PEPPER SPRAY CAN','PAINT BRUSH FIRE FLY','TOOTH BRUSH FIRE FLY',
+  'TOOTH PICK UP LINE','PICK UP LINE DANCE','RAIN BOW TIE BREAKER','SUN SHINE BRIGHT LIGHT',
+  'MOON SHINE BRIGHT LIGHT','STAR LIGHT HOUSE PARTY','FOOT BALL FIELD DAY','BASKET BALL FIELD DAY',
+];
+$('chainList').value = DEFAULT_CHAINS.join('\n');
+$('chainCount').textContent = DEFAULT_CHAINS.length;
+$('resetChainsBtn').onclick = () => { $('chainList').value = DEFAULT_CHAINS.join('\n'); toast('Chains reset to defaults.'); };
+
+function toast(msg) {
+  const t = document.createElement('div');
+  t.className = 'toast'; t.textContent = msg;
+  document.body.appendChild(t);
+  setTimeout(() => t.remove(), 3200);
+}
+const ack = (ev, data) => new Promise(res => socket.emit(ev, data, res));
+
+function gatherChains() {
+  const lines = $('chainList').value.split('\n').map(l => l.trim()).filter(Boolean);
+  if (lines.length < 18) { toast('You need at least 18 chains (4 words each).'); return null; }
+  for (const line of lines) {
+    const words = line.toUpperCase().split(/[\s,]+/).filter(Boolean);
+    if (words.length !== 4 || words.some(w => !/^[A-Z]+$/.test(w))) {
+      toast('Every chain needs exactly 4 words: "' + line + '"');
+      return null;
+    }
+  }
+  return lines;
+}
+
+async function createRoom() {
+  const chains = gatherChains();
+  if (!chains) return;
+  const settings = {
+    chainSeconds: Math.max(15, parseInt($('chainSeconds').value, 10) || 60),
+    chains,
+  };
+  const r = await ack('host:create', { settings });
+  if (!r.ok) return toast(r.error);
+  localStorage.setItem('blu_hostCode', r.code);
+  localStorage.setItem('blu_hostToken', r.hostToken);
+  showRoom(r.code);
+}
+function showRoom(code) {
+  $('setupSec').classList.add('hidden');
+  $('roomSec').classList.remove('hidden');
+  $('roomCode').textContent = code;
+  $('playerLink').textContent = location.origin + '/play.html?room=' + code;
+  $('castLink').textContent = location.origin + '/broadcast.html?room=' + code;
+}
+document.querySelectorAll('[data-copy]').forEach(btn => {
+  btn.addEventListener('click', async () => {
+    const txt = $(btn.dataset.copy).textContent;
+    try { await navigator.clipboard.writeText(txt); toast('Link copied!'); }
+    catch { toast(txt); }
+  });
+});
+
+$('createBtn').onclick = createRoom;
+$('startBtn').onclick = async () => { const r = await ack('host:startGame', {}); if (!r.ok) toast(r.error); };
+$('startChainBtn').onclick = async () => { const r = await ack('host:startChain', {}); if (!r.ok) toast(r.error); };
+$('nextBtn').onclick = async () => { const r = await ack('host:nextChain', {}); if (!r.ok) toast(r.error); };
+$('revealBtn').onclick = async () => { const r = await ack('host:revealChain', {}); if (!r.ok) toast(r.error); };
+$('skipBtn').onclick = async () => { const r = await ack('host:skipChain', {}); if (!r.ok) toast(r.error); };
+$('endBtn').onclick = async () => {
+  if (!confirm('End the game now and show final results?')) return;
+  await ack('host:endGame', {});
+};
+$('newGameBtn').onclick = async () => { const r = await ack('host:restart', {}); if (!r.ok) toast(r.error); };
+$('restartBtn').onclick = async () => {
+  if (!confirm('Restart the session? This ends the current game and returns everyone to the lobby with scores reset. Same room code — nobody has to rejoin.')) return;
+  const r = await ack('host:restart', {});
+  if (!r.ok) toast(r.error);
+};
+async function removePlayer(id) {
+  const row = state && state.players.find(p => p.id === id);
+  if (!row) return;
+  if (!confirm(`Remove ${row.name} from the game? Their seat and name will be freed.`)) return;
+  const r = await ack('host:removePlayer', { playerId: id });
+  if (!r.ok) toast(r.error);
+}
+async function clearTyper(team) {
+  const r = await ack('host:clearTyper', { team });
+  if (!r.ok) toast(r.error); else toast('Typer cleared — a teammate can claim it now.');
+}
+window.removePlayer = removePlayer;
+window.clearTyper = clearTyper;
+
+function phaseLabel(ph) {
+  return { lobby: 'LOBBY', between: 'READY', chain: 'CHAIN LIVE', chainDone: 'CHAIN OVER', roundDone: 'ROUND OVER', done: 'GAME OVER' }[ph] || ph;
+}
+
+function renderChainPills(el, words, revealedCount) {
+  el.innerHTML = '';
+  words.forEach((w, i) => {
+    if (i > 0) {
+      const link = document.createElement('span');
+      link.className = 'chain-link'; link.textContent = '🔗';
+      el.appendChild(link);
+    }
+    const pill = document.createElement('div');
+    pill.className = 'word-pill' + (i < revealedCount ? ' revealed' : (i === revealedCount ? ' next' : ' hidden-word'));
+    pill.textContent = i < revealedCount ? w : (i === revealedCount ? '?' : '• • •');
+    pill.style.fontSize = '18px'; pill.style.padding = '8px 14px';
+    el.appendChild(pill);
+  });
+}
+
+function render(s) {
+  state = s;
+  $('lobbySec').classList.toggle('hidden', s.phase !== 'lobby');
+  $('gameSec').classList.toggle('hidden', !['between', 'chain', 'chainDone', 'roundDone'].includes(s.phase));
+  $('playersSec').classList.toggle('hidden', s.players.length === 0);
+  $('doneSec').classList.toggle('hidden', s.phase !== 'done');
+
+  if (s.phase === 'lobby') {
+    $('lobbyCount').textContent = s.players.length;
+    $('lobbyTeams').innerHTML = s.scores.map(t => {
+      const members = s.players.filter(p => p.team === t.team);
+      return `<div class="card team-card team-${t.team}" style="margin:8px 0">
+        <b>Team ${esc(t.name)}</b> — ${members.length}/4
+        ${members.length ? '<br>' + members.map(p => esc(p.name) + (p.isTyper ? ' ✍️ Typer' : '')).join(', ') : '<br><span class="muted small">No players yet</span>'}
+      </div>`;
+    }).join('');
+  }
+
+  if (s.hostView) {
+    $('roundNum').textContent = s.round;
+    $('chainNum').textContent = s.chainInRound;
+    $('multNum').textContent = s.multiplier;
+    const pill = $('phasePill');
+    pill.textContent = phaseLabel(s.phase);
+    pill.className = 'pill ' + (s.phase === 'chain' ? 'in' : 'out');
+    $('dots').innerHTML = s.hostView.chains.map(c => {
+      let cls = 'dot';
+      if (c.done) cls += ' done';
+      else if (c.current) cls += ' current';
+      return `<div class="${cls}" title="Round ${c.round} · Chain ${c.inRound}"></div>`;
+    }).join('');
+
+    const chain = s.hostView.currentChain;
+    if (chain) {
+      renderChainPills($('hostChain'), chain, s.revealedWords.length);
+      $('chainStatus').textContent = s.phase === 'chain'
+        ? `Next word to guess: ${chain[s.revealedWords.length] || '—'} · ${s.revealedWords.length} of 4 revealed`
+        : s.phase === 'chainDone' && s.lastChain
+          ? 'Finished: ' + s.lastChain.words.join(' → ')
+          : 'Ready when you are.';
+    }
+
+    const sorted = [...s.scores].sort((a, b) => b.points - a.points);
+    $('leaderTeam').textContent = sorted[0] && sorted[0].points > 0 ? 'Team ' + sorted[0].name : '—';
+
+    $('startChainBtn').classList.toggle('hidden', !['between', 'chainDone', 'roundDone'].includes(s.phase));
+    $('nextBtn').classList.toggle('hidden', s.phase !== 'chainDone');
+    $('revealBtn').classList.toggle('hidden', s.phase !== 'chain');
+    $('skipBtn').classList.toggle('hidden', !['chain', 'between'].includes(s.phase));
+    $('endBtn').classList.toggle('hidden', !['between', 'chain', 'chainDone', 'roundDone'].includes(s.phase));
+
+    const rv = s.lastChain;
+    if (rv && s.phase === 'chainDone') {
+      $('chainResult').classList.remove('hidden');
+      $('chainResult').innerHTML = `<div class="spoiler">
+        <div class="small muted">${rv.how === 'timeout' ? '⏰ TIME RAN OUT' : rv.how === 'skipped' ? '⏭️ SKIPPED' : rv.how === 'revealed' ? '👁️ REVEALED BY HOST' : '🔗 CHAIN COMPLETE'}</div>
+        <div style="font-size:20px; font-weight:800">${esc(rv.words.join(' → '))}</div>
+      </div>`;
+    } else {
+      $('chainResult').classList.add('hidden');
+      $('chainResult').innerHTML = '';
+    }
+
+    $('teamRosters').innerHTML = s.scores.map(t => {
+      const members = s.players.filter(p => p.team === t.team);
+      return `<div class="card team-card team-${t.team}" style="margin:8px 0">
+        <b>Team ${esc(t.name)}</b> — ${t.points} pts · ${members.length}/4
+        ${t.typerName ? ` · ✍️ Typer: ${esc(t.typerName)} <button class="btn btn-ghost" onclick="clearTyper('${t.team}')">Clear typer</button>` : ' · <span class="muted small">no Typer yet</span>'}
+        ${members.length ? '<br>' + members.map(p => `${esc(p.name)}${p.isTyper ? ' ✍️' : ''} <button class="btn btn-ghost" onclick="removePlayer('${p.id}')">Remove</button>`).join('<br>') : '<br><span class="muted small">No players yet</span>'}
+      </div>`;
+    }).join('');
+
+    $('board').innerHTML = sorted.map((t, i) => `
+      <li class="${i === 0 && t.points > 0 ? 'rank1' : ''}">
+        <span>${i === 0 ? '👑 ' : (i + 1) + '. '}Team ${esc(t.name)}</span>
+        <span><b>${t.points} pts</b></span>
+      </li>`).join('');
+  }
+
+  if (s.phase === 'done') {
+    const sorted = [...s.scores].sort((a, b) => b.points - a.points);
+    $('standings').innerHTML = sorted.map((t, i) => `
+      <li class="${i === 0 ? 'rank1' : ''}">
+        <span>${i === 0 ? '🏆 ' : (i + 1) + '. '}Team ${esc(t.name)}</span>
+        <span><b>${t.points} pts</b></span>
+      </li>`).join('');
+  }
+}
+
+function startTick() {
+  if (tick) clearInterval(tick);
+  tick = setInterval(() => {
+    if (!state || !state.endsAt) { $('timeLeft').textContent = '—'; return; }
+    const left = Math.max(0, Math.ceil((state.endsAt - Date.now()) / 1000));
+    $('timeLeft').textContent = left + 's';
+  }, 500);
+}
+
+(async function init() {
+  const code = localStorage.getItem('blu_hostCode');
+  const token = localStorage.getItem('blu_hostToken');
+  if (code && token) {
+    const r = await ack('host:claim', { code, hostToken: token });
+    if (r.ok) showRoom(code);
+    else { localStorage.removeItem('blu_hostCode'); localStorage.removeItem('blu_hostToken'); }
+  }
+  startTick();
+})();
+
+socket.on('hostState', render);
+socket.on('correctGuess', d => {
+  if (d) toast(`🔗 ${d.by} (Team ${d.team}) locked in ${d.word} — +${d.points}`);
+});
+socket.on('chainDone', d => {
+  if (d) toast(d.how === 'timeout' ? `⏰ Time! The chain was: ${d.words.join(' → ')}` : `🔗 Chain complete: ${d.words.join(' → ')}`);
+});
+</script>
+</body>
+</html>

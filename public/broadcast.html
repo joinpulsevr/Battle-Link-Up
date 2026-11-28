@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Broadcast — Battle Link Up</title>
+<link rel="stylesheet" href="style.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@700;800;900&family=Great+Vibes&family=Outfit:wght@400;600;700;800&display=swap" rel="stylesheet">
+<script src="/socket.io/socket.io.js"></script>
+<style>
+  body { overflow-x: hidden; }
+  body::before {
+    content: ''; position: fixed; inset: 0; z-index: 0;
+    background: url('flyer.jpg') center top / cover no-repeat;
+    opacity: 0.22; filter: saturate(1.25);
+  }
+  body::after {
+    content: ''; position: fixed; inset: 0; z-index: 0;
+    background: radial-gradient(1200px 700px at 50% 0%, rgba(28, 4, 16, 0.55), rgba(28, 4, 16, 0.94) 75%);
+  }
+  .cast { position: relative; z-index: 1; min-height: 100vh; display: flex; flex-direction: column; padding: 26px 34px; box-sizing: border-box; }
+  .cast-head { display: flex; justify-content: space-between; align-items: center; }
+  .cast-title { font-family: "Cinzel", serif; font-size: clamp(40px, 5vw, 68px); font-weight: 900; text-transform: uppercase; letter-spacing: 2px;
+    background: linear-gradient(180deg, #f5d76e 0%, #d4af37 32%, #9a7b1e 55%, #ffe9a8 78%, #d4af37 100%);
+    -webkit-background-clip: text; background-clip: text; color: transparent; margin: 0;
+    filter: drop-shadow(0 3px 16px rgba(212, 175, 55, 0.35)); }
+  .cast-title .script { font-family: "Great Vibes", cursive; text-transform: none; letter-spacing: 0; font-weight: 400; font-size: 1.1em; display: block; line-height: .9; }
+  .cast-sub { color: var(--muted); letter-spacing: 3px; font-size: 14px; text-transform: uppercase; }
+  .cast-main { flex: 1; display: grid; grid-template-columns: 1.3fr 0.9fr; gap: 22px; margin-top: 18px; min-height: 0; }
+  @media (max-width: 900px) { .cast-main { grid-template-columns: 1fr; } }
+  .panel { background: var(--card); border: 1px solid var(--line); border-radius: 22px; padding: 22px; display: flex; flex-direction: column; }
+  .big-timer { font-size: clamp(70px, 9vw, 120px); }
+  .blist { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 10px; font-size: clamp(18px, 1.8vw, 24px); }
+  .blist li { display: flex; justify-content: space-between; background: rgba(255,255,255,.05); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+  .blist li .swatch { display: inline-block; width: 18px; height: 18px; border-radius: 50%; margin-right: 8px; vertical-align: -2px; }
+  .ticker { display: flex; gap: 26px; justify-content: center; color: var(--muted); font-size: 15px; padding-top: 14px; flex-wrap: wrap; }
+  .ticker b { color: var(--ink); }
+  .chain-big .word-pill { font-size: clamp(26px, 3.4vw, 44px); padding: 16px 30px; }
+  .chain-big .chain-link { font-size: 32px; }
+</style>
+</head>
+<body>
+<div class="cast">
+  <div class="cast-head">
+    <div>
+      <h1 class="cast-title">Battle<span class="script">Link Up</span></h1>
+      <div class="cast-sub">PulseVR Presents · The Word Chain Challenge</div>
+    </div>
+    <div style="text-align:right">
+      <div class="code-badge" id="codeBadge" style="font-size:40px; letter-spacing:6px">----</div>
+      <div class="cast-sub">join on your phone</div>
+    </div>
+  </div>
+
+  <div class="cast-main">
+    <div class="panel" style="align-items:center; justify-content:center">
+      <div class="kicker" id="roundLine">Waiting for players…</div>
+      <div class="chain chain-big" id="chainRow" style="margin-top:18px"></div>
+      <div class="big-timer" id="bigTimer">—</div>
+      <div class="timerbar" style="width:100%; height:16px; margin-top:8px"><div id="timerFill" style="width:100%"></div></div>
+      <div class="timertext" id="timerText"></div>
+      <div class="muted" style="margin-top:10px; font-size:16px" id="phaseLine"></div>
+    </div>
+
+    <div class="panel">
+      <div class="kicker">🏆 Team scores</div>
+      <ul class="blist" id="board"></ul>
+      <div class="muted" style="margin-top:14px; font-size:15px" id="multLine"></div>
+    </div>
+  </div>
+
+  <div class="ticker">
+    <span>🔗 Chain: <b id="tChain">—</b></span>
+    <span>👥 Players: <b id="tPlayers">0</b></span>
+    <span id="tLast"></span>
+  </div>
+</div>
+
+<script>
+const socket = io();
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const code = (new URLSearchParams(location.search).get('room') || '').toUpperCase();
+let state = null;
+
+$('codeBadge').textContent = code || '----';
+
+function render(s) {
+  state = s;
+  $('roundLine').textContent = s.phase === 'lobby' ? `Waiting for players… (${s.players.length} joined)` :
+    s.phase === 'done' ? '🏆 Game over — final results!' :
+    `Round ${s.round} of ${s.totalRounds} · Chain ${s.chainInRound} of ${s.chainsPerRound} · ×${s.multiplier} points`;
+  $('phaseLine').textContent = {
+    lobby: 'Join now — pick your team!',
+    between: 'Next chain coming up…',
+    chain: '🔗 CHAIN LIVE — race to guess the next word!',
+    chainDone: s.lastChain ? 'Chain over: ' + s.lastChain.words.join(' → ') : 'Chain over.',
+    roundDone: `Round ${s.round} done!`,
+    done: 'That\'s the game! GG!',
+  }[s.phase] || '';
+
+  // Huge chain pills — revealed words filled gold, next word "?", rest hidden.
+  const row = $('chainRow');
+  row.innerHTML = '';
+  const total = s.chainLength || 4;
+  for (let i = 0; i < total; i++) {
+    if (i > 0) {
+      const link = document.createElement('span');
+      link.className = 'chain-link'; link.textContent = '🔗';
+      row.appendChild(link);
+    }
+    const pill = document.createElement('div');
+    if (i < s.revealedWords.length) {
+      pill.className = 'word-pill revealed'; pill.textContent = s.revealedWords[i];
+    } else if (i === s.revealedWords.length && s.phase === 'chain') {
+      pill.className = 'word-pill next'; pill.textContent = '?';
+    } else {
+      pill.className = 'word-pill hidden-word'; pill.textContent = '• • •';
+    }
+    row.appendChild(pill);
+  }
+
+  $('board').innerHTML = [...s.scores].sort((a, b) => b.points - a.points).map((t, i) => `
+    <li><span><span class="swatch" style="background:${t.color}"></span>${i === 0 ? '👑 ' : (i + 1) + '. '}Team ${esc(t.name)}</span>
+    <span><b style="color:var(--gold)">${t.points} pts</b></span></li>`).join('')
+    || '<li class="muted">No teams yet</li>';
+  $('multLine').textContent = `Round ${s.round}: ×${s.multiplier} points — ${s.multiplier === 1 ? '10 per word + 10 to finish' : s.multiplier === 2 ? '20 per word + 20 to finish' : '30 per word + 30 to finish'}`;
+
+  $('tChain').textContent = s.phase === 'lobby' ? '—' : `${s.chainInRound} of ${s.chainsPerRound} (Round ${s.round})`;
+  $('tPlayers').textContent = s.players.length;
+  if (s.lastChain && s.phase === 'chainDone') {
+    $('tLast').innerHTML = `Last chain: <b>${esc(s.lastChain.words.join(' → '))}</b>`;
+  } else {
+    $('tLast').textContent = '';
+  }
+}
+
+setInterval(() => {
+  if (!state || !state.endsAt || state.phase !== 'chain') {
+    $('bigTimer').textContent = state && state.phase === 'chain' ? '—' : '—';
+    $('timerText').textContent = '';
+    return;
+  }
+  const total = state.chainSeconds * 1000;
+  const left = Math.max(0, state.endsAt - Date.now());
+  $('timerFill').style.width = (100 * left / total) + '%';
+  $('bigTimer').textContent = Math.ceil(left / 1000) + 's';
+  $('timerText').textContent = 'seconds left on this chain';
+}, 250);
+
+socket.on('state', render);
+socket.on('correctGuess', d => {
+  if (d) $('tLast').innerHTML = `🔗 Team ${esc(d.team)} locked in <b>${esc(d.word)}</b> — +${d.points}`;
+});
+
+if (code) {
+  socket.emit('spectate', { code }, r => {
+    if (!r.ok) $('roundLine').textContent = 'Room not found — check the code in the URL.';
+  });
+} else {
+  $('roundLine').textContent = 'Open this page with ?room=CODE from the host screen.';
+}
+</script>
+</body>
+</html>

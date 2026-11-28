@@ -1,0 +1,339 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Play — Battle Link Up</title>
+<link rel="stylesheet" href="style.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@700;800;900&family=Great+Vibes&family=Outfit:wght@400;600;700;800&display=swap" rel="stylesheet">
+<script src="/socket.io/socket.io.js"></script>
+</head>
+<body>
+<div class="wrap" style="max-width:560px">
+  <h1 class="title" style="font-size:34px">Battle<span class="script">Link Up</span></h1>
+
+  <!-- JOIN -->
+  <div class="card" id="joinSec">
+    <img class="flyer-banner" src="flyer.jpg" alt="Battle Link Up">
+    <h3 class="center">Join the battle</h3>
+    <label class="field" for="codeIn">Room code</label>
+    <input type="text" id="codeIn" placeholder="e.g. KX7Q" maxlength="4" autocapitalize="characters" autocomplete="off">
+    <label class="field" for="nameIn">Your display name</label>
+    <input type="text" id="nameIn" placeholder="Your VRChat name" maxlength="24" autocomplete="off">
+    <label class="field">Pick your team</label>
+    <div class="btn-row" id="teamPicker" style="grid-template-columns:1fr 1fr">
+      <button class="btn team-red" data-team="red" type="button">🔴 Team Red</button>
+      <button class="btn team-blue" data-team="blue" type="button">🔵 Team Blue</button>
+      <button class="btn team-gold" data-team="gold" type="button">🟡 Team Gold</button>
+      <button class="btn team-purple" data-team="purple" type="button">🟣 Team Purple</button>
+    </div>
+    <p class="muted small center" id="teamHint">Tap a team — max 4 players per team.</p>
+    <button class="btn btn-gold btn-big" id="joinBtn" style="margin-top:14px">Join Game</button>
+    <p class="muted small center">4 teams race the same chain. One Typer per team submits guesses — everyone else whispers ideas in secret.</p>
+  </div>
+
+  <!-- GAME -->
+  <div id="gameSec" class="hidden">
+    <div class="team-banner" id="teamBanner">TEAM</div>
+
+    <div class="card center">
+      <div class="kicker" id="roundLabel">Waiting…</div>
+      <div class="chain" id="chainRow"></div>
+      <div id="phaseText" class="muted">Waiting for the host to start.</div>
+      <div class="timerbar hidden" id="timerWrap"><div id="timerFill" style="width:100%"></div></div>
+      <div class="timertext hidden" id="timerText"></div>
+    </div>
+
+    <div class="card">
+      <div class="score-hero">
+        <div class="lbl">Your team score</div>
+        <div class="amt" id="myScore">0</div>
+        <div><span class="pill in" id="rolePill">SUGGESTER</span></div>
+      </div>
+      <div class="center" style="margin-top:8px">
+        <button class="btn btn-gold hidden" id="claimBtn">✋ Become Typer</button>
+        <button class="btn btn-ghost hidden" id="releaseBtn">Release Typer role</button>
+      </div>
+      <p class="muted small center" id="typerLine"></p>
+    </div>
+
+    <!-- Official guess: TYPER ONLY -->
+    <div class="card hidden" id="guessCard">
+      <h3>⌨️ Official guess — you are the Typer</h3>
+      <div class="row">
+        <input type="text" id="guessIn" class="grow" placeholder="Type the next word…" autocapitalize="characters" autocomplete="off" maxlength="14">
+        <button class="btn btn-gold" id="guessBtn">Send</button>
+      </div>
+      <p class="muted small center" id="guessFeedback"></p>
+      <p class="muted small center">First correct guess locks the word in for everyone. Wrong guesses cost nothing — but only your team sees them.</p>
+    </div>
+
+    <!-- Secret team chat: EVERYONE on the team -->
+    <div class="card">
+      <h3>🤫 Secret team chat <span class="muted small">— only your team sees this</span></h3>
+      <div id="suggesterNote" class="lock-note hidden">Your Typer is <b id="typerName"></b> — send them ideas below. Only your team can see these.</div>
+      <div class="row">
+        <input type="text" id="suggestIn" class="grow" placeholder="Suggest a word for the Typer…" autocomplete="off" maxlength="14">
+        <button class="btn btn-primary" id="suggestBtn">Whisper</button>
+      </div>
+      <ul class="suggest-feed" id="suggestFeed"><li class="muted">No ideas yet — whisper the word you think links on!</li></ul>
+    </div>
+
+    <div class="card">
+      <h3>🏆 Team scores</h3>
+      <ul class="winnings-list standings" id="board"></ul>
+      <p class="muted small center" id="multLine"></p>
+    </div>
+    <div class="center" style="margin-top:8px">
+      <button class="btn btn-ghost" id="leaveBtn">Leave game</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const socket = io();
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+let myId = localStorage.getItem('blu_playerId') || null;
+let myName = localStorage.getItem('blu_name') || '';
+let myTeam = localStorage.getItem('blu_team') || '';
+let code = (new URLSearchParams(location.search).get('room') || localStorage.getItem('blu_code') || '').toUpperCase();
+let state = null;
+let pickedTeam = myTeam || '';
+
+function toast(msg) {
+  document.querySelectorAll('.toast').forEach(t => t.remove());
+  const t = document.createElement('div');
+  t.className = 'toast'; t.textContent = msg;
+  document.body.appendChild(t);
+  setTimeout(() => t.remove(), 3000);
+}
+const ack = (ev, data) => new Promise(res => socket.emit(ev, data, res));
+
+if (code) $('codeIn').value = code;
+if (myName) $('nameIn').value = myName;
+
+function paintTeamPicker() {
+  document.querySelectorAll('#teamPicker button').forEach(b => {
+    b.style.outline = b.dataset.team === pickedTeam ? '3px solid #f5d76e' : 'none';
+    b.style.opacity = b.dataset.team === pickedTeam ? '1' : '0.75';
+  });
+  $('teamHint').textContent = pickedTeam
+    ? 'You picked Team ' + pickedTeam.charAt(0).toUpperCase() + pickedTeam.slice(1) + ' — tap Join Game.'
+    : 'Tap a team — max 4 players per team.';
+}
+document.querySelectorAll('#teamPicker button').forEach(b => {
+  b.onclick = () => { pickedTeam = b.dataset.team; paintTeamPicker(); };
+});
+paintTeamPicker();
+
+async function join(silent) {
+  code = ($('codeIn').value || code).toUpperCase().trim();
+  const name = $('nameIn').value.trim().slice(0, 24);
+  const team = pickedTeam || myTeam;
+  if (!code || !name || !team) { if (!silent) toast('Enter the room code, your name, and pick a team.'); return; }
+  const r = await ack('player:join', { code, name, team, playerId: myId });
+  if (!r.ok) { if (!silent) toast(r.error); return; }
+  myId = r.playerId; myTeam = r.team; pickedTeam = r.team;
+  localStorage.setItem('blu_playerId', myId);
+  localStorage.setItem('blu_code', code);
+  localStorage.setItem('blu_name', name);
+  localStorage.setItem('blu_team', myTeam);
+  $('joinSec').classList.add('hidden');
+  $('gameSec').classList.remove('hidden');
+}
+$('joinBtn').onclick = () => join(false);
+
+$('claimBtn').onclick = async () => {
+  const r = await ack('player:claimTyper', {});
+  if (!r.ok) toast(r.error); else toast('You are the Typer now — your team is counting on you!');
+};
+$('releaseBtn').onclick = async () => {
+  const r = await ack('player:releaseTyper', {});
+  if (!r.ok) toast(r.error);
+};
+
+async function sendGuess() {
+  const word = $('guessIn').value.trim();
+  if (!word) return;
+  const r = await ack('player:guess', { word });
+  if (!r.ok) {
+    $('guessFeedback').textContent = r.error || 'Not it — try again.';
+  } else {
+    $('guessFeedback').textContent = `✅ ${r.word} — +${r.points} points${r.isFinal ? ' — chain complete!' : ''}`;
+    $('guessIn').value = '';
+  }
+  $('guessIn').focus();
+}
+$('guessBtn').onclick = sendGuess;
+$('guessIn').addEventListener('keydown', e => { if (e.key === 'Enter') sendGuess(); });
+
+function addSuggestion(entry) {
+  const feed = $('suggestFeed');
+  if (feed.querySelector('.muted') && feed.children.length === 1) feed.innerHTML = '';
+  const li = document.createElement('li');
+  li.innerHTML = `<span class="who">${esc(entry.name)} whispered:</span> <b>${esc(entry.word)}</b>`;
+  feed.appendChild(li);
+  feed.scrollTop = feed.scrollHeight;
+}
+async function sendSuggest() {
+  const word = $('suggestIn').value.trim();
+  if (!word) return;
+  const r = await ack('player:suggest', { word });
+  if (!r.ok) return toast(r.error);
+  $('suggestIn').value = '';
+  $('suggestIn').focus();
+}
+$('suggestBtn').onclick = sendSuggest;
+$('suggestIn').addEventListener('keydown', e => { if (e.key === 'Enter') sendSuggest(); });
+
+socket.on('teamSuggestion', addSuggestion);
+socket.on('teamSuggestions', d => {
+  $('suggestFeed').innerHTML = '';
+  (d.suggestions || []).forEach(addSuggestion);
+  if (!d.suggestions || !d.suggestions.length)
+    $('suggestFeed').innerHTML = '<li class="muted">No ideas yet — whisper the word you think links on!</li>';
+});
+socket.on('teamFeedback', d => {
+  if (d && d.message) $('guessFeedback').textContent = d.message + (d.word ? ` (${d.word})` : '');
+});
+socket.on('correctGuess', d => {
+  if (d) toast(`🔗 ${d.by} (${d.team}) locked in ${d.word} — +${d.points}`);
+});
+
+$('leaveBtn').onclick = async () => {
+  if (!confirm('Leave the game? Your seat will be freed.')) return;
+  const r = await ack('player:leave', {});
+  if (!r.ok) return toast(r.error);
+  showLeaveScreen('You left the game.');
+};
+function showLeaveScreen(msg) {
+  myId = null;
+  localStorage.removeItem('blu_playerId');
+  $('gameSec').classList.add('hidden');
+  $('joinSec').classList.remove('hidden');
+  if (msg) toast(msg);
+}
+socket.on('removed', d => {
+  showLeaveScreen(d && d.by === 'host' ? 'The host removed you from the game.' : 'You left the game.');
+});
+
+function renderChain(s) {
+  const row = $('chainRow');
+  row.innerHTML = '';
+  const total = s.chainLength || 4;
+  for (let i = 0; i < total; i++) {
+    if (i > 0) {
+      const link = document.createElement('span');
+      link.className = 'chain-link';
+      link.textContent = '🔗';
+      row.appendChild(link);
+    }
+    const pill = document.createElement('div');
+    if (i < s.revealedWords.length) {
+      pill.className = 'word-pill revealed';
+      pill.textContent = s.revealedWords[i];
+    } else if (i === s.revealedWords.length && s.phase === 'chain') {
+      pill.className = 'word-pill next';
+      pill.textContent = '?';
+    } else {
+      pill.className = 'word-pill hidden-word';
+      pill.textContent = '• • •';
+    }
+    row.appendChild(pill);
+  }
+}
+
+function render(s) {
+  state = s;
+  const me = s.players.find(p => p.id === myId);
+  if (!me) return;
+  const myScoreRow = s.scores.find(x => x.team === me.team);
+  const banner = $('teamBanner');
+  banner.className = 'team-banner team-' + me.team;
+  banner.textContent = '🔗 Team ' + myScoreRow.name + (me.isTyper ? ' — You are the Typer' : '');
+  $('myScore').textContent = myScoreRow.points;
+
+  if (s.phase === 'lobby') {
+    $('roundLabel').textContent = 'Lobby — waiting for the host to start';
+    $('phaseText').textContent = `${s.players.length} player${s.players.length === 1 ? '' : 's'} in the room. Claim Typer before the game starts!`;
+    $('suggestFeed').innerHTML = '<li class="muted">No ideas yet — whisper the word you think links on!</li>';
+  } else if (s.phase === 'done') {
+    $('roundLabel').textContent = '🏆 Game over!';
+    $('phaseText').textContent = 'Final results below. GG!';
+  } else {
+    $('roundLabel').textContent = `Round ${s.round} of ${s.totalRounds} · Chain ${s.chainInRound} of ${s.chainsPerRound} · ×${s.multiplier} points`;
+    $('phaseText').textContent = {
+      between: 'Next chain coming up… get ready!',
+      chain: 'Race! Guess the next word in the chain.',
+      chainDone: s.lastChain ? 'Chain over — ' + s.lastChain.words.join(' → ') : 'Chain over.',
+      roundDone: `Round ${s.round} done! The host will start Round ${s.round + 1}.`,
+    }[s.phase] || '';
+  }
+  renderChain(s);
+
+  const showTimer = s.phase === 'chain' && s.endsAt;
+  $('timerWrap').classList.toggle('hidden', !showTimer);
+  $('timerText').classList.toggle('hidden', !showTimer);
+
+  // Role UI
+  const pill = $('rolePill');
+  if (me.isTyper) {
+    pill.textContent = '✍️ TYPER — YOU SUBMIT GUESSES';
+    $('claimBtn').classList.add('hidden');
+    $('releaseBtn').classList.remove('hidden');
+    $('typerLine').textContent = 'Your teammates whisper ideas in the secret chat below — only your team sees them.';
+    $('suggesterNote').classList.add('hidden');
+  } else {
+    pill.textContent = '💡 SUGGESTER';
+    $('releaseBtn').classList.add('hidden');
+    $('claimBtn').classList.toggle('hidden', s.phase === 'done');
+    const typerName = myScoreRow.typerName;
+    $('typerLine').textContent = typerName ? `Your Typer is ${typerName}.` : 'No Typer yet — claim it and lead your team!';
+    if (typerName) {
+      $('typerName').textContent = typerName;
+      $('suggesterNote').classList.remove('hidden');
+    } else {
+      $('suggesterNote').classList.add('hidden');
+    }
+  }
+  const canGuess = me.isTyper && s.phase === 'chain';
+  $('guessCard').classList.toggle('hidden', !me.isTyper);
+  $('guessIn').disabled = !canGuess;
+  $('guessBtn').disabled = !canGuess;
+  $('suggestIn').disabled = s.phase !== 'chain';
+  $('suggestBtn').disabled = s.phase !== 'chain';
+  if (s.phase === 'lobby') { $('guessFeedback').textContent = ''; }
+
+  $('board').innerHTML = [...s.scores].sort((a, b) => b.points - a.points).map((t, i) => `
+    <li class="${i === 0 && t.points > 0 ? 'rank1' : ''}">
+      <span>${i === 0 ? '👑 ' : (i + 1) + '. '}Team ${esc(t.name)}${t.team === me.team ? ' (you)' : ''}${t.typerName ? ' · ✍️ ' + esc(t.typerName) : ''}</span>
+      <span><b>${t.points} pts</b> · ${t.players}/4</span>
+    </li>`).join('');
+  $('multLine').textContent = `Round ${s.round}: ×${s.multiplier} points — ${s.multiplier === 1 ? '10 per word + 10 to finish' : s.multiplier === 2 ? '20 per word + 20 to finish' : '30 per word + 30 to finish'}`;
+}
+
+setInterval(() => {
+  if (!state || !state.endsAt) return;
+  const total = state.chainSeconds * 1000;
+  const left = Math.max(0, state.endsAt - Date.now());
+  $('timerFill').style.width = (100 * left / total) + '%';
+  $('timerText').textContent = Math.ceil(left / 1000) + 's left';
+}, 250);
+
+socket.on('state', render);
+socket.on('chainDone', d => {
+  if (d) toast(d.how === 'timeout' ? `⏰ Time! The chain was: ${d.words.join(' → ')}` : `🔗 Chain complete: ${d.words.join(' → ')}`);
+});
+
+(async function init() {
+  if (myId && code && myName && myTeam) {
+    $('codeIn').value = code; $('nameIn').value = myName;
+    pickedTeam = myTeam; paintTeamPicker();
+    await join(true);
+  }
+})();
+</script>
+</body>
+</html>
